@@ -57,29 +57,29 @@ class ReplayTest {
             String bootstrap = kafka.getBootstrapServers();
             var common = Map.<String, Object>of("bootstrap.servers", bootstrap);
             try (var admin = Admin.create(common)) {
-                admin.createTopics(List.of("events", "totals", "replayed").stream()
+                admin.createTopics(List.of("events", "totals", "replayed", "normal-events", "normal-totals").stream()
                         .map(topic -> new NewTopic(topic, 1, (short) 1)).toList()).all().get(15, TimeUnit.SECONDS);
                 Map<String, Object> metrics = new HashMap<>();
                 metrics.put("source_events", TOTAL);
                 metrics.put("oracle_keys", expectedAll.size());
                 metrics.put("correction_keys", expectedAll.keySet().stream().filter(key -> key.startsWith("correction|")).count());
                 Path state = temp.resolve("primary");
-                produce(common, events.subList(0, FIRST));
+                produce(common, SOURCE, events.subList(0, FIRST));
                 long start = System.nanoTime();
-                Process active = start(bootstrap, "primary", state, "totals", output.resolve("primary.log"));
+                Process active = start(bootstrap, "primary", state, SOURCE, "totals", output.resolve("primary.log"));
                 try {
-                    awaitOffset(admin, active, "primary", FIRST);
+                    awaitOffset(admin, active, "primary", SOURCE, FIRST);
                     measure(metrics, "initial", start, FIRST);
                     assertEquals(expectedFirst, readTotals(common, "totals"));
 
-                    produce(common, events.subList(FIRST, TOTAL));
+                    produce(common, SOURCE, events.subList(FIRST, TOTAL));
                     active.destroyForcibly().waitFor(10, TimeUnit.SECONDS);
-                    long resumeAt = offset(admin, "primary");
+                    long resumeAt = offset(admin, "primary", SOURCE);
                     assertTrue(resumeAt >= FIRST && resumeAt < TOTAL, "expected an unfinished input backlog");
                     metrics.put("offset_after_kill", resumeAt);
                     start = System.nanoTime();
-                    active = start(bootstrap, "primary", state, "totals", output.resolve("restart.log"));
-                    awaitOffset(admin, active, "primary", TOTAL);
+                    active = start(bootstrap, "primary", state, SOURCE, "totals", output.resolve("restart.log"));
+                    awaitOffset(admin, active, "primary", SOURCE, TOTAL);
                     measure(metrics, "restart", start, TOTAL - resumeAt);
                     assertEquals(expectedAll, readTotals(common, "totals"));
                 } finally {
@@ -87,13 +87,28 @@ class ReplayTest {
                 }
 
                 start = System.nanoTime();
-                Process replay = start(bootstrap, "fresh-replay", temp.resolve("empty"), "replayed", output.resolve("replay.log"));
+                Process replay = start(bootstrap, "fresh-replay", temp.resolve("empty"), SOURCE, "replayed", output.resolve("replay.log"));
                 try {
-                    awaitOffset(admin, replay, "fresh-replay", TOTAL);
+                    awaitOffset(admin, replay, "fresh-replay", SOURCE, TOTAL);
                     measure(metrics, "replay", start, TOTAL);
                     assertEquals(expectedAll, readTotals(common, "replayed"));
                 } finally {
                     stop(replay);
+                }
+                String normalSource = "normal-events";
+                produce(common, normalSource, events.subList(0, FIRST));
+                Process normal = start(bootstrap, "normal", temp.resolve("normal"), normalSource,
+                        "normal-totals", output.resolve("normal.log"));
+                try {
+                    awaitOffset(admin, normal, "normal", normalSource, FIRST);
+                    assertEquals(expectedFirst, readTotals(common, "normal-totals"));
+                    start = System.nanoTime();
+                    produce(common, normalSource, events.subList(FIRST, TOTAL));
+                    awaitOffset(admin, normal, "normal", normalSource, TOTAL);
+                    measure(metrics, "normal_tail", start, TOTAL - FIRST);
+                    assertEquals(expectedAll, readTotals(common, "normal-totals"));
+                } finally {
+                    stop(normal);
                 }
                 new ObjectMapper().writerWithDefaultPrettyPrinter().writeValue(output.resolve("results.json").toFile(), metrics);
             }
@@ -148,11 +163,11 @@ class ReplayTest {
         }
     }
 
-    private static void produce(Map<String, Object> common, List<Event> events) throws Exception {
+    private static void produce(Map<String, Object> common, String source, List<Event> events) throws Exception {
         try (var producer = new KafkaProducer<>(common, new StringSerializer(), new StringSerializer())) {
             var sends = new ArrayList<java.util.concurrent.Future<?>>();
             for (var event : events) {
-                sends.add(producer.send(new ProducerRecord<>(SOURCE, event.id(), event.json())));
+                sends.add(producer.send(new ProducerRecord<>(source, event.id(), event.json())));
             }
             for (var sent : sends) {
                 sent.get(10, TimeUnit.SECONDS);
@@ -178,11 +193,11 @@ class ReplayTest {
         }
     }
 
-    private static Process start(String bootstrap, String id, Path state, String target, Path logs) throws IOException {
+    private static Process start(String bootstrap, String id, Path state, String source, String target, Path logs) throws IOException {
         var java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
         return new ProcessBuilder(java, "-Dorg.slf4j.simpleLogger.defaultLogLevel=warn", "-cp", classpath,
-                Pipeline.class.getName(), bootstrap, id, state.toString(), SOURCE, target)
+                Pipeline.class.getName(), bootstrap, id, state.toString(), source, target)
                 .redirectErrorStream(true).redirectOutput(logs.toFile()).start();
     }
 
@@ -195,16 +210,16 @@ class ReplayTest {
         }
     }
 
-    private static long offset(Admin admin, String app) throws Exception {
+    private static long offset(Admin admin, String app, String source) throws Exception {
         var offsets = admin.listConsumerGroupOffsets(app).partitionsToOffsetAndMetadata().get(4, TimeUnit.SECONDS);
-        var entry = offsets.get(new TopicPartition(SOURCE, 0));
+        var entry = offsets.get(new TopicPartition(source, 0));
         return entry == null ? 0 : entry.offset();
     }
 
-    private static void awaitOffset(Admin admin, Process process, String app, int target) throws Exception {
+    private static void awaitOffset(Admin admin, Process process, String app, String source, int target) throws Exception {
         for (long until = System.nanoTime() + Duration.ofSeconds(40).toNanos(); System.nanoTime() < until; ) {
             assertTrue(process.isAlive(), app + " process stopped, see out/*.log");
-            if (offset(admin, app) >= target) {
+            if (offset(admin, app, source) >= target) {
                 return;
             }
             Thread.sleep(30);
