@@ -51,6 +51,8 @@ public final class Pipeline {
         properties.put(StreamsConfig.REPLICATION_FACTOR_CONFIG, 1);
         properties.put(StreamsConfig.COMMIT_INTERVAL_MS_CONFIG, 100);
         properties.put("consumer.auto.offset.reset", "earliest");
+        properties.put("consumer.session.timeout.ms", 6000);
+        properties.put("consumer.heartbeat.interval.ms", 1500);
         return properties;
     }
 
