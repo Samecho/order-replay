@@ -1,20 +1,25 @@
 {
-  "offset_after_kill" : 3000,
+  "offset_after_kill" : 3057,
   "oracle_keys" : 2254,
   "initial" : {
-    "events_per_second" : 387.0578770743923,
-    "seconds" : 7.750778831,
+    "seconds" : 6.292495839,
+    "events_per_second" : 476.758360554873,
     "events" : 3000
   },
   "restart" : {
-    "events_per_second" : 1334.1057151217976,
-    "seconds" : 6.746092081,
+    "seconds" : 7.108249528,
+    "events_per_second" : 1258.1156534773802,
+    "events" : 8943
+  },
+  "normal_tail" : {
+    "seconds" : 0.380770885,
+    "events_per_second" : 23636.260949941065,
     "events" : 9000
   },
   "correction_keys" : 701,
   "replay" : {
-    "events_per_second" : 2607.3086365304753,
-    "seconds" : 4.602447072,
+    "seconds" : 3.952914938,
+    "events_per_second" : 3035.7344360340494,
     "events" : 12000
   },
   "source_events" : 12000
